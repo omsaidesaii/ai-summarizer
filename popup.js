@@ -1,184 +1,188 @@
-// Copy button functionality
+// ── Lightweight Markdown → HTML renderer ──────────────────────────────────────
+function renderMarkdown(md) {
+  if (!md) return '';
+  let html = md
+    // Escape HTML
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    // Headings
+    .replace(/^#### (.+)$/gm, '<h4>$1</h4>')
+    .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+    .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+    .replace(/^# (.+)$/gm, '<h1>$1</h1>')
+    // Horizontal rules
+    .replace(/^---+$/gm, '<hr>')
+    // Bold + italic
+    .replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>')
+    // Bold
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    // Italic
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    // Inline code
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    // Links
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
+    // Unordered lists: lines starting with - or *
+    .replace(/^[\s]*[-*] (.+)$/gm, '<li>$1</li>')
+    // Paragraphs: blank lines
+    .replace(/\n{2,}/g, '\n\n');
+
+  // Wrap consecutive <li> in <ul>
+  html = html.replace(/((<li>.*<\/li>\n?)+)/g, '<ul>$1</ul>');
+
+  // Remaining lines → paragraphs
+  html = html
+    .split('\n\n')
+    .map(block => {
+      const trimmed = block.trim();
+      if (!trimmed) return '';
+      if (/^<(h[1-6]|ul|ol|hr|blockquote|pre|table)/.test(trimmed)) return trimmed;
+      return `<p>${trimmed.replace(/\n/g, '<br>')}</p>`;
+    })
+    .join('\n');
+
+  return html;
+}
+
+// ── Settings link ─────────────────────────────────────────────────────────────
+document.getElementById('open-settings').addEventListener('click', (e) => {
+  e.preventDefault();
+  chrome.runtime.openOptionsPage();
+});
+
+// ── Copy button ───────────────────────────────────────────────────────────────
 document.getElementById('copy-btn').addEventListener('click', async () => {
   const resultDiv = document.getElementById('result');
-  const textToCopy = resultDiv.textContent;
-  
-  if (!textToCopy || textToCopy === 'Select a type and click summarize' || textToCopy.includes('Gemini error:') || textToCopy.includes("Couldn't extract text")) {
-    // Show a brief message that there's nothing to copy
-    const originalText = resultDiv.textContent;
-    resultDiv.textContent = 'Nothing to copy!';
-    setTimeout(() => {
-      resultDiv.textContent = originalText;
-    }, 1500);
+  const textToCopy = resultDiv.innerText; // innerText preserves visible text only
+
+  const placeholder = resultDiv.querySelector('.placeholder-text');
+  if (placeholder || !textToCopy.trim()
+      || textToCopy.includes('Gemini error:')
+      || textToCopy.includes("Couldn't extract text")) {
+    const btn = document.getElementById('copy-btn');
+    btn.textContent = 'Nothing to copy';
+    setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
     return;
   }
-  
+
   try {
     await navigator.clipboard.writeText(textToCopy);
-    // Show success message
-    const originalText = resultDiv.textContent;
-    resultDiv.textContent = '✅ Copied to clipboard!';
-    setTimeout(() => {
-      resultDiv.textContent = originalText;
-    }, 1500);
-  } catch (error) {
-    console.error('Failed to copy:', error);
-    // Fallback for older browsers
-    const textArea = document.createElement('textarea');
-    textArea.value = textToCopy;
-    document.body.appendChild(textArea);
-    textArea.select();
-    try {
-      document.execCommand('copy');
-      const originalText = resultDiv.textContent;
-      resultDiv.textContent = '✅ Copied to clipboard!';
-      setTimeout(() => {
-        resultDiv.textContent = originalText;
-      }, 1500);
-    } catch (fallbackError) {
-      const originalText = resultDiv.textContent;
-      resultDiv.textContent = '❌ Copy failed';
-      setTimeout(() => {
-        resultDiv.textContent = originalText;
-      }, 1500);
-    }
-    document.body.removeChild(textArea);
+    const btn = document.getElementById('copy-btn');
+    btn.textContent = 'Copied!';
+    btn.style.color = '#16a34a';
+    setTimeout(() => { btn.textContent = 'Copy'; btn.style.color = ''; }, 1400);
+  } catch (err) {
+    console.error('Copy failed:', err);
   }
 });
 
-document.getElementById ('summarize').addEventListener ('click', async () => {
-  const resultDiv = document.getElementById ('result');
-  const summaryType = document.getElementById ('summary-type').value;
+// ── Summarize ─────────────────────────────────────────────────────────────────
+document.getElementById('summarize').addEventListener('click', async () => {
+  const resultDiv = document.getElementById('result');
+  const summarizeBtn = document.getElementById('summarize');
+  const summaryType = document.querySelector('input[name="type"]:checked').value;
 
+  // Show loader
   resultDiv.innerHTML = '<div class="loader"></div>';
+  summarizeBtn.disabled = true;
 
-  // Get user API key
-  chrome.storage.sync.get (['geminiApiKey'], async ({geminiApiKey}) => {
+  chrome.storage.sync.get(['geminiApiKey'], async ({ geminiApiKey }) => {
     if (!geminiApiKey) {
-      resultDiv.textContent = 'No API key set. Click the gear icon to add one';
+      resultDiv.innerHTML = '<span class="placeholder-text">No API key set. Open settings to add one.</span>';
+      summarizeBtn.disabled = false;
       return;
     }
 
-    // Get active tab
     try {
-      const [tab] = await chrome.tabs.query ({active: true, currentWindow: true});
-      
-      // Validate tab
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
       if (!tab || !tab.id) {
-        resultDiv.textContent = 'Could not access current tab';
+        resultDiv.innerHTML = '<span class="placeholder-text">Could not access current tab.</span>';
+        summarizeBtn.disabled = false;
         return;
       }
 
-      // Skip restricted pages
       if (!isValidTabForExtension(tab.url)) {
-        resultDiv.textContent = 'Cannot summarize this page (restricted URL)';
+        resultDiv.innerHTML = '<span class="placeholder-text">Cannot summarize this page (restricted URL).</span>';
+        summarizeBtn.disabled = false;
         return;
       }
 
-      // Send message with proper error handling
-      chrome.tabs.sendMessage (
-        tab.id,
-        {type: 'GET_ARTICLE_TEXT'},
-        (response) => {
-          // Check for runtime errors
-          if (chrome.runtime.lastError) {
-            console.error('Message send error:', chrome.runtime.lastError);
-            
-            // Inject content script if it failed
-            injectContentScriptAndRetry(tab, resultDiv, summaryType, geminiApiKey);
-            return;
-          }
-
-          // Handle response
-          const text = response?.text;
-          if (!text) {
-            resultDiv.textContent = "Couldn't extract text from this page";
-            return;
-          }
-
-          // Send to Gemini
-          getGeminiSummary(text, summaryType, geminiApiKey)
-            .then(summary => {
-              resultDiv.textContent = summary;
-            })
-            .catch(error => {
-              console.error('Gemini API Error:', error);
-              let errorMessage = 'Gemini error: ';
-              if (error.message) {
-                errorMessage += error.message;
-              } else if (typeof error === 'string') {
-                errorMessage += error;
-              } else {
-                errorMessage += 'Unknown error occurred';
-              }
-              resultDiv.textContent = errorMessage;
-            });
+      chrome.tabs.sendMessage(tab.id, { type: 'GET_ARTICLE_TEXT' }, (response) => {
+        if (chrome.runtime.lastError) {
+          console.error('Message send error:', chrome.runtime.lastError);
+          injectContentScriptAndRetry(tab, resultDiv, summaryType, geminiApiKey, summarizeBtn);
+          return;
         }
-      );
+
+        const text = response?.text;
+        if (!text) {
+          resultDiv.innerHTML = '<span class="placeholder-text">Couldn\'t extract text from this page.</span>';
+          summarizeBtn.disabled = false;
+          return;
+        }
+
+        getGeminiSummary(text, summaryType, geminiApiKey)
+          .then(summary => {
+            resultDiv.innerHTML = renderMarkdown(summary);
+          })
+          .catch(error => {
+            console.error('Gemini API Error:', error);
+            const msg = error.message || (typeof error === 'string' ? error : 'Unknown error');
+            resultDiv.innerHTML = `<p style="color:#dc2626">Gemini error: ${msg}</p>`;
+          })
+          .finally(() => { summarizeBtn.disabled = false; });
+      });
     } catch (error) {
       console.error('Popup error:', error);
-      resultDiv.textContent = 'Error: ' + error.message;
+      resultDiv.innerHTML = `<p style="color:#dc2626">Error: ${error.message}</p>`;
+      summarizeBtn.disabled = false;
     }
   });
 });
 
-// Helper function to validate tab URLs
+// ── Helpers ───────────────────────────────────────────────────────────────────
 function isValidTabForExtension(url) {
   if (!url) return false;
-  const invalidPatterns = [
-    'chrome://',
-    'chrome-extension://',
-    'edge://',
-    'about:',
-    'data:',
-    'file://'
-  ];
-  return !invalidPatterns.some(pattern => url.startsWith(pattern));
+  const blocked = ['chrome://', 'chrome-extension://', 'edge://', 'about:', 'data:', 'file://'];
+  return !blocked.some(p => url.startsWith(p));
 }
 
-// Helper function to inject content script and retry
-async function injectContentScriptAndRetry(tab, resultDiv, summaryType, geminiApiKey) {
+async function injectContentScriptAndRetry(tab, resultDiv, summaryType, geminiApiKey, summarizeBtn) {
   try {
-    // Inject content script
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['content.js']
     });
 
-    // Small delay for script to initialize
     setTimeout(() => {
-      chrome.tabs.sendMessage (
-        tab.id,
-        {type: 'GET_ARTICLE_TEXT'},
-        (response) => {
-          if (chrome.runtime.lastError) {
-            resultDiv.textContent = 'Failed to communicate with page. Try refreshing.';
-            return;
-          }
-
-          const text = response?.text;
-          if (!text) {
-            resultDiv.textContent = "Couldn't extract text from this page";
-            return;
-          }
-
-          getGeminiSummary(text, summaryType, geminiApiKey)
-            .then(summary => {
-              resultDiv.textContent = summary;
-            })
-            .catch(error => {
-              resultDiv.textContent = 'Gemini error: ' + (error.message || error);
-            });
+      chrome.tabs.sendMessage(tab.id, { type: 'GET_ARTICLE_TEXT' }, (response) => {
+        if (chrome.runtime.lastError) {
+          resultDiv.innerHTML = '<span class="placeholder-text">Failed to communicate with page. Try refreshing.</span>';
+          summarizeBtn.disabled = false;
+          return;
         }
-      );
+        const text = response?.text;
+        if (!text) {
+          resultDiv.innerHTML = '<span class="placeholder-text">Couldn\'t extract text from this page.</span>';
+          summarizeBtn.disabled = false;
+          return;
+        }
+        getGeminiSummary(text, summaryType, geminiApiKey)
+          .then(summary => { resultDiv.innerHTML = renderMarkdown(summary); })
+          .catch(err => {
+            resultDiv.innerHTML = `<p style="color:#dc2626">Gemini error: ${err.message || err}</p>`;
+          })
+          .finally(() => { summarizeBtn.disabled = false; });
+      });
     }, 500);
   } catch (error) {
     console.error('Script injection error:', error);
-    resultDiv.textContent = 'Failed to access page. Try refreshing the tab.';
+    resultDiv.innerHTML = '<span class="placeholder-text">Failed to access page. Try refreshing the tab.</span>';
+    summarizeBtn.disabled = false;
   }
 }
 
-// Function to get available models (for debugging)
+// ── Gemini API ────────────────────────────────────────────────────────────────
 async function getAvailableModels(apiKey) {
   try {
     const res = await fetch(
@@ -192,67 +196,58 @@ async function getAvailableModels(apiKey) {
   }
 }
 
-async function getGeminiSummary (rawText, type, apiKey) {
+async function getGeminiSummary(rawText, type, apiKey) {
   const max = 20000;
-  const text = rawText.length > max ? rawText.slice (0, max) + '...' : rawText;
+  const text = rawText.length > max ? rawText.slice(0, max) + '...' : rawText;
 
   const promptMap = {
-    brief: `Summarize in 2-3 sentences:\n\n${text}`,
-    detailed: `Give a detailed summary:\n\n${text}`,
-    bullets: `Summarize in 5-7 bullet points (start each line with "-"):\n\n${text}`,
+    brief:    `Summarize in 2-3 sentences:\n\n${text}`,
+    detailed: `Give a detailed summary with key points:\n\n${text}`,
+    bullets:  `Summarize in 5-7 bullet points (start each with "-"):\n\n${text}`,
   };
   const prompt = promptMap[type] || promptMap.brief;
 
-  // Try different model names in order of preference
-  const modelNames = [
-    'gemini-3.5-flash',
-    'gemini-3-flash',
-    'gemini-2.5-flash'
-  ];
-
+  const modelNames = ['gemini-3.5-flash', 'gemini-3-flash', 'gemini-2.5-flash'];
   let lastError = null;
-  
+
   for (const modelName of modelNames) {
     try {
-      const res = await fetch (
+      const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
         {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify ({
-            contents: [{parts: [{text: prompt}]}],
-            generationConfig: {temperature: 0.2},
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.2 },
           }),
         }
       );
-      
-      if(!res.ok){
+
+      if (!res.ok) {
         const errorData = await res.json();
-        const errorMessage = errorData?.error?.message || `HTTP ${res.status}: ${res.statusText}`;
-        lastError = new Error(`API request failed with ${modelName}: ${errorMessage}`);
-        continue; // Try next model
+        lastError = new Error(errorData?.error?.message || `HTTP ${res.status}`);
+        continue;
       }
 
       const data = await res.json();
-      
-      if (!data.candidates || data.candidates.length === 0) {
-        lastError = new Error(`No response generated from ${modelName}`);
-        continue; // Try next model
+      if (!data.candidates?.length) {
+        lastError = new Error(`No response from ${modelName}`);
+        continue;
       }
-      
+
       const summary = data.candidates[0]?.content?.parts?.[0]?.text;
       if (!summary) {
         lastError = new Error(`Empty response from ${modelName}`);
-        continue; // Try next model
+        continue;
       }
-      
-      return summary; // Success!
+
+      return summary;
     } catch (error) {
       lastError = error;
-      continue; // Try next model
+      continue;
     }
   }
-  
-  // If we get here, all models failed
+
   throw lastError || new Error('All Gemini models failed');
 }
