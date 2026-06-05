@@ -1,17 +1,25 @@
 {
   "manifest_version": 3,
-  "name": "ArticleSnap",
-  "version": "1.0",
+  "name": "AI Article Summarizer",
+  "version": "1.0.0",
+  "description": "Summarize articles using Gemini AI",
 
   "permissions": ["scripting", "activeTab", "storage"],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+
   "action": {
     "default_popup": "popup.html",
+    "default_title": "AI Article Summarizer",
     "default_icons": {
       "16": "icon.png",
       "48": "icon.png",
       "128": "icon.png"
     }
   },
+
   "icons": {
     "16": "icon.png",
     "48": "icon.png",
@@ -20,8 +28,17 @@
 
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"]
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "*://chrome.google.com/*",
+        "*://chromewebstore.google.com/*",
+        "*://accounts.google.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_end"
     }
   ],
 
@@ -29,7 +46,5 @@
     "service_worker": "background.js"
   },
 
-  "options_page": "options.html",
-
-  "host_permissions": ["<all_urls>"]
+  "options_page": "options.html"
 }

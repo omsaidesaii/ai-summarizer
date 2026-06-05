@@ -46,55 +46,137 @@ document.getElementById('copy-btn').addEventListener('click', async () => {
   }
 });
 
-document.getElementById ('summarize').addEventListener ('click', () => {
+document.getElementById ('summarize').addEventListener ('click', async () => {
   const resultDiv = document.getElementById ('result');
   const summaryType = document.getElementById ('summary-type').value;
 
   resultDiv.innerHTML = '<div class="loader"></div>';
 
-  //get user api
-  chrome.storage.sync.get (['geminiApiKey'], ({geminiApiKey}) => {
+  // Get user API key
+  chrome.storage.sync.get (['geminiApiKey'], async ({geminiApiKey}) => {
     if (!geminiApiKey) {
-      resultDiv.textContent = 'No API key set. Click the gear icon to add one ';
+      resultDiv.textContent = 'No API key set. Click the gear icon to add one';
       return;
     }
-    //ask content.js for page text
-    chrome.tabs.query ({active: true, currentWindow: true}, ([tab]) => {
+
+    // Get active tab
+    try {
+      const [tab] = await chrome.tabs.query ({active: true, currentWindow: true});
+      
+      // Validate tab
+      if (!tab || !tab.id) {
+        resultDiv.textContent = 'Could not access current tab';
+        return;
+      }
+
+      // Skip restricted pages
+      if (!isValidTabForExtension(tab.url)) {
+        resultDiv.textContent = 'Cannot summarize this page (restricted URL)';
+        return;
+      }
+
+      // Send message with proper error handling
       chrome.tabs.sendMessage (
         tab.id,
         {type: 'GET_ARTICLE_TEXT'},
-        async (response) => {
+        (response) => {
+          // Check for runtime errors
+          if (chrome.runtime.lastError) {
+            console.error('Message send error:', chrome.runtime.lastError);
+            
+            // Inject content script if it failed
+            injectContentScriptAndRetry(tab, resultDiv, summaryType, geminiApiKey);
+            return;
+          }
+
+          // Handle response
           const text = response?.text;
           if (!text) {
             resultDiv.textContent = "Couldn't extract text from this page";
             return;
           }
 
-          //send text to gemini
-          try {
-            const summary = await getGeminiSummary (
-              text,
-              summaryType,
-              geminiApiKey
-            );
-            resultDiv.textContent = summary;
-          } catch (error) {
-            console.error('Gemini API Error:', error);
-            let errorMessage = 'Gemini error: ';
-            if (error.message) {
-              errorMessage += error.message;
-            } else if (typeof error === 'string') {
-              errorMessage += error;
-            } else {
-              errorMessage += 'Unknown error occurred';
-            }
-            resultDiv.textContent = errorMessage;
-          }
+          // Send to Gemini
+          getGeminiSummary(text, summaryType, geminiApiKey)
+            .then(summary => {
+              resultDiv.textContent = summary;
+            })
+            .catch(error => {
+              console.error('Gemini API Error:', error);
+              let errorMessage = 'Gemini error: ';
+              if (error.message) {
+                errorMessage += error.message;
+              } else if (typeof error === 'string') {
+                errorMessage += error;
+              } else {
+                errorMessage += 'Unknown error occurred';
+              }
+              resultDiv.textContent = errorMessage;
+            });
         }
       );
-    });
+    } catch (error) {
+      console.error('Popup error:', error);
+      resultDiv.textContent = 'Error: ' + error.message;
+    }
   });
 });
+
+// Helper function to validate tab URLs
+function isValidTabForExtension(url) {
+  if (!url) return false;
+  const invalidPatterns = [
+    'chrome://',
+    'chrome-extension://',
+    'edge://',
+    'about:',
+    'data:',
+    'file://'
+  ];
+  return !invalidPatterns.some(pattern => url.startsWith(pattern));
+}
+
+// Helper function to inject content script and retry
+async function injectContentScriptAndRetry(tab, resultDiv, summaryType, geminiApiKey) {
+  try {
+    // Inject content script
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ['content.js']
+    });
+
+    // Small delay for script to initialize
+    setTimeout(() => {
+      chrome.tabs.sendMessage (
+        tab.id,
+        {type: 'GET_ARTICLE_TEXT'},
+        (response) => {
+          if (chrome.runtime.lastError) {
+            resultDiv.textContent = 'Failed to communicate with page. Try refreshing.';
+            return;
+          }
+
+          const text = response?.text;
+          if (!text) {
+            resultDiv.textContent = "Couldn't extract text from this page";
+            return;
+          }
+
+          getGeminiSummary(text, summaryType, geminiApiKey)
+            .then(summary => {
+              resultDiv.textContent = summary;
+            })
+            .catch(error => {
+              resultDiv.textContent = 'Gemini error: ' + (error.message || error);
+            });
+        }
+      );
+    }, 500);
+  } catch (error) {
+    console.error('Script injection error:', error);
+    resultDiv.textContent = 'Failed to access page. Try refreshing the tab.';
+  }
+}
 
 // Function to get available models (for debugging)
 async function getAvailableModels(apiKey) {
@@ -123,11 +205,9 @@ async function getGeminiSummary (rawText, type, apiKey) {
 
   // Try different model names in order of preference
   const modelNames = [
-    'gemini-1.0-pro',
-    'gemini-1.5-pro', 
-    'gemini-1.5-flash',
-    'gemini-2.0-flash',
-    'gemini-pro'
+    'gemini-3.5-flash',
+    'gemini-3-flash',
+    'gemini-2.5-flash'
   ];
 
   let lastError = null;
@@ -175,5 +255,4 @@ async function getGeminiSummary (rawText, type, apiKey) {
   
   // If we get here, all models failed
   throw lastError || new Error('All Gemini models failed');
-
 }
