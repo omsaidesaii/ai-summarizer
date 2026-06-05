@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "AI Article Summarizer",
+  "name": "QuickDigest",
   "version": "1.0.0",
-  "description": "Summarize articles using Gemini AI",
+  "description": "Summarize any article in seconds using Gemini AI",
 
   "permissions": ["scripting", "activeTab", "storage"],
   "host_permissions": [
@@ -12,7 +12,7 @@
 
   "action": {
     "default_popup": "popup.html",
-    "default_title": "AI Article Summarizer",
+    "default_title": "QuickDigest",
     "default_icons": {
       "16": "icon.png",
       "48": "icon.png",
